@@ -1,0 +1,62 @@
+name: Mirror to GitLab
+
+on:
+  push:
+    branches:
+      - "**"
+    tags:
+      - "**"
+  workflow_dispatch:
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    # Evita bucles si el push viene de un bot de sincronización
+    if: github.actor != 'github-actions[bot]'
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Push mirror to GitLab
+        env:
+          GITLAB_MIRROR_URL: ${{ secrets.GITLAB_MIRROR_URL }}
+          GITLAB_MIRROR_TOKEN: ${{ secrets.GITLAB_MIRROR_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GITLAB_MIRROR_URL:-}" ] || [ -z "${GITLAB_MIRROR_TOKEN:-}" ]; then
+            echo "Missing GITLAB_MIRROR_URL or GITLAB_MIRROR_TOKEN secrets. Skipping."
+            exit 0
+          fi
+
+          # Construir URL autenticada (HTTPS)
+          AUTH_URL=$(echo "$GITLAB_MIRROR_URL" | sed -E "s#https://#https://oauth2:${GITLAB_MIRROR_TOKEN}@#")
+
+          git remote remove gitlab 2>/dev/null || true
+          git remote add gitlab "$AUTH_URL"
+
+          # Traer estado de gitlab para evitar bucle si ya está sincronizado
+          git fetch gitlab --prune || true
+
+          # Comprobar si hay diferencias en la rama actual
+          BRANCH="${GITHUB_REF_NAME}"
+          if git show-ref --verify --quiet "refs/remotes/gitlab/${BRANCH}"; then
+            if git diff --quiet "HEAD" "gitlab/${BRANCH}"; then
+              echo "Branch ${BRANCH} already in sync with GitLab. Nothing to push."
+            else
+              echo "Pushing branch ${BRANCH} to GitLab..."
+              git push gitlab "HEAD:refs/heads/${BRANCH}"
+            fi
+          else
+            echo "Branch ${BRANCH} does not exist on GitLab. Pushing..."
+            git push gitlab "HEAD:refs/heads/${BRANCH}"
+          fi
+
+          # Empujar tags (solo los que falten)
+          git push gitlab --tags || true
