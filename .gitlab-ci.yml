@@ -1,12 +1,18 @@
 stages:
   - mirror
 
-mirror_to_github:
+# NOTE: This job is optional. The primary bidirectional mirror runs via
+# GitHub Actions (.github/workflows/mirror-to-gitlab.yml) on push and schedule.
+# This job is kept manual to avoid consuming GitLab CI minutes on free plans.
+mirror_to_github_manual:
   stage: mirror
   image: alpine:3.20
+  when: manual
   rules:
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH'
-    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_TAG'
+    - if: '$CI_PIPELINE_SOURCE == "push"'
+      when: manual
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+      when: manual
     - when: never
   variables:
     GIT_STRATEGY: clone
@@ -22,29 +28,12 @@ mirror_to_github:
         echo "Missing GH_MIRROR_URL or GH_MIRROR_TOKEN variables. Skipping."
         exit 0
       fi
-
       AUTH_URL=$(echo "$GH_MIRROR_URL" | sed -E "s#https://#https://${GH_MIRROR_TOKEN}@#")
       git remote remove github 2>/dev/null || true
       git remote add github "$AUTH_URL"
-      git fetch github --prune || true
-
-      REF="${CI_COMMIT_TAG:-$CI_COMMIT_BRANCH}"
-      if [ -n "${CI_COMMIT_TAG:-}" ]; then
-        # Tag push
-        git push github "refs/tags/${CI_COMMIT_TAG}:refs/tags/${CI_COMMIT_TAG}" || true
-        echo "Tag mirrored."
-        exit 0
-      fi
-
-      BRANCH="$CI_COMMIT_BRANCH"
-      if git show-ref --verify --quiet "refs/remotes/github/${BRANCH}"; then
-        if git diff --quiet "HEAD" "github/${BRANCH}"; then
-          echo "Branch ${BRANCH} already in sync with GitHub. Nothing to push."
-          exit 0
-        fi
-      fi
-      echo "Pushing branch ${BRANCH} to GitHub..."
-      git push github "HEAD:refs/heads/${BRANCH}"
-
-      # Push tags that may be missing
+      git fetch github --prune --tags || true
+      BRANCH="${CI_COMMIT_BRANCH:-main}"
+      echo "Pushing ${BRANCH} to GitHub..."
+      git push github "HEAD:refs/heads/${BRANCH}" || true
       git push github --tags || true
+      echo "Done."

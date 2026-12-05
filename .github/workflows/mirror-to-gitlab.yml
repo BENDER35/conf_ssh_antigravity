@@ -1,4 +1,4 @@
-name: Mirror to GitLab
+name: Mirror GitHub <-> GitLab
 
 on:
   push:
@@ -6,25 +6,30 @@ on:
       - "**"
     tags:
       - "**"
+  schedule:
+    - cron: "*/30 * * * *"
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   mirror:
     runs-on: ubuntu-latest
-    # Evita bucles si el push viene de un bot de sincronización
     if: github.actor != 'github-actions[bot]'
     steps:
       - name: Checkout full history
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Configure git
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Push mirror to GitLab
+      - name: Mirror both directions
         env:
           GITLAB_MIRROR_URL: ${{ secrets.GITLAB_MIRROR_URL }}
           GITLAB_MIRROR_TOKEN: ${{ secrets.GITLAB_MIRROR_TOKEN }}
@@ -35,28 +40,60 @@ jobs:
             exit 0
           fi
 
-          # Construir URL autenticada (HTTPS)
           AUTH_URL=$(echo "$GITLAB_MIRROR_URL" | sed -E "s#https://#https://oauth2:${GITLAB_MIRROR_TOKEN}@#")
-
           git remote remove gitlab 2>/dev/null || true
           git remote add gitlab "$AUTH_URL"
 
-          # Traer estado de gitlab para evitar bucle si ya está sincronizado
-          git fetch gitlab --prune || true
+          echo "Fetching remotes..."
+          git fetch origin --prune --tags
+          git fetch gitlab --prune --tags || true
 
-          # Comprobar si hay diferencias en la rama actual
-          BRANCH="${GITHUB_REF_NAME}"
-          if git show-ref --verify --quiet "refs/remotes/gitlab/${BRANCH}"; then
-            if git diff --quiet "HEAD" "gitlab/${BRANCH}"; then
-              echo "Branch ${BRANCH} already in sync with GitLab. Nothing to push."
+          BRANCH="${GITHUB_REF_NAME:-main}"
+
+          # --- GitLab -> GitHub (bring new commits/branches from GitLab) ---
+          echo "== Sync GitLab -> GitHub =="
+          for ref in $(git for-each-ref --format='%(refname:short)' refs/remotes/gitlab/ | sed 's#^gitlab/##' | grep -v '^HEAD$'); do
+            if git show-ref --verify --quiet "refs/remotes/origin/${ref}"; then
+              # If gitlab has commits not in origin, push them to origin
+              if git merge-base --is-ancestor "refs/remotes/origin/${ref}" "refs/remotes/gitlab/${ref}" 2>/dev/null; then
+                if ! git diff --quiet "refs/remotes/origin/${ref}" "refs/remotes/gitlab/${ref}"; then
+                  echo "Fast-forwarding origin/${ref} from gitlab/${ref}..."
+                  git push origin "refs/remotes/gitlab/${ref}:refs/heads/${ref}"
+                else
+                  echo "Branch ${ref} identical on both remotes."
+                fi
+              else
+                echo "Branch ${ref} diverged or origin is ahead; skipping GitLab->GitHub for this branch."
+              fi
             else
-              echo "Pushing branch ${BRANCH} to GitLab..."
-              git push gitlab "HEAD:refs/heads/${BRANCH}"
+              echo "Branch ${ref} exists on GitLab but not on GitHub. Pushing..."
+              git push origin "refs/remotes/gitlab/${ref}:refs/heads/${ref}" || true
             fi
-          else
-            echo "Branch ${BRANCH} does not exist on GitLab. Pushing..."
-            git push gitlab "HEAD:refs/heads/${BRANCH}"
-          fi
+          done
 
-          # Empujar tags (solo los que falten)
+          # --- GitHub -> GitLab ---
+          echo "== Sync GitHub -> GitLab =="
+          for ref in $(git for-each-ref --format='%(refname:short)' refs/remotes/origin/ | sed 's#^origin/##' | grep -v '^HEAD$'); do
+            if git show-ref --verify --quiet "refs/remotes/gitlab/${ref}"; then
+              if git merge-base --is-ancestor "refs/remotes/gitlab/${ref}" "refs/remotes/origin/${ref}" 2>/dev/null; then
+                if ! git diff --quiet "refs/remotes/origin/${ref}" "refs/remotes/gitlab/${ref}"; then
+                  echo "Pushing origin/${ref} to gitlab/${ref}..."
+                  git push gitlab "refs/remotes/origin/${ref}:refs/heads/${ref}"
+                else
+                  echo "Branch ${ref} identical on both remotes."
+                fi
+              else
+                echo "Branch ${ref} diverged or gitlab is ahead; skipping GitHub->GitLab for this branch."
+              fi
+            else
+              echo "Branch ${ref} exists on GitHub but not on GitLab. Pushing..."
+              git push gitlab "refs/remotes/origin/${ref}:refs/heads/${ref}" || true
+            fi
+          done
+
+          # Sync tags both ways
+          echo "== Sync tags =="
           git push gitlab --tags || true
+          git push origin --tags || true
+
+          echo "Mirror sync completed."

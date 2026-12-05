@@ -137,22 +137,25 @@ Y vuelve a ejecutar el script (detectará la instalación).
 
 ## Espejo (mirror) GitHub ↔ GitLab
 
-Este repositorio está preparado para espejo bidireccional:
+Espejo bidireccional configurado:
 
-- **GitHub → GitLab**: `.github/workflows/mirror-to-gitlab.yml`
-- **GitLab → GitHub**: `.gitlab-ci.yml`
+- **Primario (automático)**: `.github/workflows/mirror-to-gitlab.yml`
+  - Se ejecuta en `push`, manualmente (`workflow_dispatch`) y cada 30 min (`schedule`).
+  - Sincroniza **GitHub → GitLab** y también **GitLab → GitHub** (trae ramas/tags de GitLab y las publica en GitHub).
+- **Secundario (manual)**: `.gitlab-ci.yml`
+  - Job manual para empujar desde GitLab a GitHub cuando se desee (útil si no hay minutos de CI, se lanza a mano).
 
-### Secretos necesarios
+### Secretos / variables necesarias
 
 En GitHub (Settings → Secrets and variables → Actions):
 - `GITLAB_MIRROR_URL`: URL HTTPS del repo en GitLab (ej. `https://gitlab.com/<grupo>/<repo>.git`)
 - `GITLAB_MIRROR_TOKEN`: token de GitLab con permiso `write_repository`
 
-En GitLab (Settings → CI/CD → Variables):
+En GitLab (Settings → CI/CD → Variables) — solo si usarás el job manual:
 - `GH_MIRROR_URL`: URL HTTPS del repo en GitHub (ej. `https://github.com/<user>/<repo>.git`)
 - `GH_MIRROR_TOKEN`: token de GitHub con permiso `repo` (o fine-grained con Contents: Read/Write)
 
-Ambos flujos evitan bucles comprobando si ya no hay diferencias antes de empujar.
+El flujo de GitHub evita bucles y solo empuja cuando detecta diferencias (fast-forward).
 
 ## Licencia
 
