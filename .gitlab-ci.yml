@@ -18,12 +18,12 @@ mirror_to_github:
   script:
     - |
       set -eu
-      if [ -z "${GITHUB_MIRROR_URL:-}" ] || [ -z "${GITHUB_MIRROR_TOKEN:-}" ]; then
-        echo "Missing GITHUB_MIRROR_URL or GITHUB_MIRROR_TOKEN variables. Skipping."
+      if [ -z "${GH_MIRROR_URL:-}" ] || [ -z "${GH_MIRROR_TOKEN:-}" ]; then
+        echo "Missing GH_MIRROR_URL or GH_MIRROR_TOKEN variables. Skipping."
         exit 0
       fi
 
-      AUTH_URL=$(echo "$GITHUB_MIRROR_URL" | sed -E "s#https://#https://${GITHUB_MIRROR_TOKEN}@#")
+      AUTH_URL=$(echo "$GH_MIRROR_URL" | sed -E "s#https://#https://${GH_MIRROR_TOKEN}@#")
       git remote remove github 2>/dev/null || true
       git remote add github "$AUTH_URL"
       git fetch github --prune || true
